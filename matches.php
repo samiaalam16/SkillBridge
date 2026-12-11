@@ -1,17 +1,12 @@
-<?php $title='Matches'; require_once 'config.php'; need_login(); $id=me(); seen($id,['request_accepted']); require 'includes/header.php'; $ms=match_list($id);
-$rec=q("SELECT DISTINCT u.user_id,u.full_name,u.preferred_format,t.skill_name they_teach,l.skill_name they_want
- FROM user_skills mt JOIN user_skills ml ON ml.user_id=mt.user_id AND ml.skill_role='Learn'
- JOIN user_skills tt ON tt.skill_id=ml.skill_id AND tt.skill_role='Teach'
- JOIN user_skills tl ON tl.user_id=tt.user_id AND tl.skill_id=mt.skill_id AND tl.skill_role='Learn'
- JOIN users u ON u.user_id=tt.user_id AND u.status='Active' JOIN skills t ON t.skill_id=tt.skill_id JOIN skills l ON l.skill_id=mt.skill_id
- WHERE mt.user_id=? AND mt.skill_role='Teach' AND u.user_id<>?",[$id,$id])->fetchAll(); ?>
-<h1>Your matches</h1>
-<h2>Your learning partners</h2><?php if(!$ms): ?><p class="empty">No partners yet. Send a request from Explore skills, or accept one in Requests.</p><?php endif; ?>
-<div class="grid"><?php foreach($ms as $m): ?><article class="card"><h3><?= h($m['partner']) ?> <em class="tag"><?= h($m['status']) ?></em></h3>
-<p>Exchange: <b><?= h($m['offered']) ?></b> ⇄ <b><?= h($m['wanted']) ?></b></p>
-<a class="btn small" href="messages.php?match=<?= $m['match_id'] ?>">Message</a> <a class="btn small ghost" href="sessions.php">Sessions</a></article><?php endforeach; ?></div>
-<h2>Suggested swaps</h2><p class="hint">Members who want what you teach and teach what you want.</p>
-<?php if(!$rec): ?><p class="empty">No two-way matches yet. Add skills you teach and want to learn in My skills.</p><?php endif; ?>
-<div class="grid"><?php foreach($rec as $r): ?><article class="card"><h3><?= h($r['full_name']) ?></h3><p class="hint"><?= h($r['preferred_format']) ?></p>
-<p>You teach <b><?= h($r['they_want']) ?></b> · They teach <b><?= h($r['they_teach']) ?></b></p><a class="btn small" href="browse.php?k=<?= urlencode($r['they_teach']) ?>">Request this swap</a></article><?php endforeach; ?></div>
-<?php require 'includes/footer.php'; ?>
+<?php
+require '_admin.php';admin_post_guard();
+if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['set_status'])){
+ $id=(int)$_POST['match_id'];$st=$_POST['set_status'];if(in_array($st,['Active','Completed','Cancelled'],true)){q("UPDATE skill_matches SET status=? WHERE match_id=?",[$st,$id]);admin_log('Changed match status','match',$id,'Status set to '.$st.'.');admin_redirect('matches.php','Match status updated.');}
+}
+$status=$_GET['status']??'';$w='';$p=[];if(in_array($status,['Active','Completed','Cancelled'],true)){$w='WHERE m.status=?';$p[]=$status;}
+$total=(int)q("SELECT COUNT(*) FROM skill_matches m $w",$p)->fetchColumn();$per=12;$pages=max(1,(int)ceil($total/$per));$pg=min($pages,max(1,(int)($_GET['p']??1)));$off=($pg-1)*$per;
+$rows=q("SELECT d.*, (SELECT COUNT(*) FROM learning_sessions s WHERE s.match_id=d.match_id) session_count,(SELECT COUNT(*) FROM messages x WHERE x.match_id=d.match_id) message_count FROM v_match_details d JOIN skill_matches m ON m.match_id=d.match_id $w ORDER BY d.matched_date DESC LIMIT $off,$per",$p)->fetchAll();
+admin_start('Match management','matches.php');admin_page_heading('PARTNERSHIPS','Matches','Track active skill exchanges and monitor partnership progress.');
+?>
+<section class="admin-card"><div class="admin-card-head"><div><h2><?= number_format($total) ?> matches</h2><p>Partnerships created when skill requests are accepted.</p></div><form method="get"><select name="status" onchange="this.form.submit()"><option value="">All statuses</option><?php foreach(['Active','Completed','Cancelled'] as $s): ?><option <?= $status===$s?'selected':'' ?>><?= $s ?></option><?php endforeach; ?></select></form></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Match</th><th>Members</th><th>Skill exchange</th><th>Sessions</th><th>Chat</th><th>Matched</th><th>Status</th><th>Update</th></tr></thead><tbody><?php if(!$rows)admin_table_empty(8);foreach($rows as $r): ?><tr><td><b>#<?= (int)$r['match_id'] ?></b><span class="admin-muted">Request #<?= (int)$r['request_id'] ?></span></td><td><?= h($r['sender_name']) ?><span class="admin-muted">↔ <?= h($r['receiver_name']) ?></span></td><td><?= h($r['offered_skill']) ?><span class="admin-muted">for <?= h($r['wanted_skill']) ?></span></td><td><?= (int)$r['session_count'] ?></td><td><a class="link" href="conversation.php?match=<?= (int)$r['match_id'] ?>"><?= (int)$r['message_count'] ?> · view</a></td><td><?= h(date('M j, Y',strtotime($r['matched_date']))) ?></td><td><span class="admin-badge <?= $r['status']==='Active'?'good':($r['status']==='Completed'?'':'bad') ?>"><?= h($r['status']) ?></span></td><td><form method="post" class="admin-inline-form"><?= csrf() ?><input type="hidden" name="match_id" value="<?= (int)$r['match_id'] ?>"><select name="set_status"><option value="Active" <?= $r['status']==='Active'?'selected':'' ?>>Active</option><option value="Completed" <?= $r['status']==='Completed'?'selected':'' ?>>Completed</option><option value="Cancelled" <?= $r['status']==='Cancelled'?'selected':'' ?>>Cancelled</option></select><button class="btn small ghost">Save</button></form></td></tr><?php endforeach; ?></tbody></table></div><?php admin_pager($pg,$pages,['status'=>$status]); ?></section>
+<?php admin_end(); ?>

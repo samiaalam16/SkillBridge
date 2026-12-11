@@ -1,17 +1,15 @@
-<?php $title='Requests'; require_once 'config.php'; need_login(); $id=me(); seen($id,['request_received','request_declined']); require 'includes/header.php';
-if($_SERVER['REQUEST_METHOD']=='POST'){ $rid=(int)$_POST['rid'];
-  try{
-    if($_POST['do']=='accept'){ block_if('requests','requests.php'); q("CALL sp_accept_request(?,?)",[$rid,$id]); flash('Request accepted. You are now learning partners.'); }
-    elseif($_POST['do']=='decline'){ q("CALL sp_decline_request(?,?)",[$rid,$id]); flash('Request declined.'); }
-    elseif($_POST['do']=='cancel'){ q("DELETE FROM skill_requests WHERE request_id=? AND sender_id=? AND status='Pending'",[$rid,$id]); flash('Request cancelled.'); }
-  }catch(PDOException $e){ flash('This request was already answered.'); }
-  header('Location: requests.php'); exit; }
-$base_sql="SELECT r.*,a.full_name sender,b.full_name receiver,o.skill_name offered,w.skill_name wanted FROM skill_requests r JOIN users a ON a.user_id=r.sender_id JOIN users b ON b.user_id=r.receiver_id JOIN skills o ON o.skill_id=r.offered_skill_id JOIN skills w ON w.skill_id=r.wanted_skill_id";
-$in=q("$base_sql WHERE r.receiver_id=? ORDER BY r.request_date DESC",[$id])->fetchAll(); $out=q("$base_sql WHERE r.sender_id=? ORDER BY r.request_date DESC",[$id])->fetchAll(); ?>
-<h1>Exchange requests</h1><div class="cols"><section class="card"><h2>Received</h2><?php if(!$in): ?><p class="empty">No requests yet. Add skills so others can find you.</p><?php endif; foreach($in as $r): ?>
-<div class="req"><p><b><?= h($r['sender']) ?></b> offers <b><?= h($r['offered']) ?></b> for <b><?= h($r['wanted']) ?></b> <em class="tag <?= strtolower($r['status']) ?>"><?= $r['status'] ?></em></p><p class="hint"><?= h($r['message']) ?></p>
-<?php if($r['status']=='Pending'): ?><form method="post" class="inline"><?= csrf() ?><input type="hidden" name="rid" value="<?= $r['request_id'] ?>"><button name="do" value="accept" class="btn small">Accept</button><button name="do" value="decline" class="btn small ghost">Decline</button></form><?php endif; ?></div><?php endforeach; ?></section>
-<section class="card"><h2>Sent</h2><?php if(!$out): ?><p class="empty">You haven't sent a request. Find a teacher to start.</p><?php endif; foreach($out as $r): ?>
-<div class="req"><p>To <b><?= h($r['receiver']) ?></b>: your <b><?= h($r['offered']) ?></b> for their <b><?= h($r['wanted']) ?></b> <em class="tag <?= strtolower($r['status']) ?>"><?= $r['status'] ?></em></p>
-<?php if($r['status']=='Pending'): ?><form method="post"><?= csrf() ?><input type="hidden" name="rid" value="<?= $r['request_id'] ?>"><button name="do" value="cancel" class="link" onclick="return confirm('Cancel this request?')">Cancel request</button></form><?php endif; ?></div><?php endforeach; ?></section></div>
-<?php require 'includes/footer.php'; ?>
+<?php
+require '_admin.php'; admin_post_guard();
+if($_SERVER['REQUEST_METHOD']==='POST' && isset($_POST['decline'])){
+ $id=(int)$_POST['request_id'];
+ $r=q("SELECT request_id,status FROM skill_requests WHERE request_id=?",[$id])->fetch();
+ if($r && $r['status']==='Pending'){q("UPDATE skill_requests SET status='Declined' WHERE request_id=? AND status='Pending'",[$id]);admin_log('Declined request','request',$id,'Administrator declined a pending skill request.');admin_redirect('requests.php','Pending request declined. The sender will receive a notification.');}
+ admin_redirect('requests.php','That request is no longer pending.');
+}
+$status=$_GET['status']??'';$w='';$p=[];if(in_array($status,['Pending','Accepted','Declined'],true)){$w='WHERE r.status=?';$p[]=$status;}
+$total=(int)q("SELECT COUNT(*) FROM skill_requests r $w",$p)->fetchColumn();$per=12;$pages=max(1,(int)ceil($total/$per));$pg=min($pages,max(1,(int)($_GET['p']??1)));$off=($pg-1)*$per;
+$rows=q("SELECT r.*,a.full_name sender_name,b.full_name receiver_name,o.skill_name offered,w.skill_name wanted FROM skill_requests r JOIN users a ON a.user_id=r.sender_id JOIN users b ON b.user_id=r.receiver_id JOIN skills o ON o.skill_id=r.offered_skill_id JOIN skills w ON w.skill_id=r.wanted_skill_id $w ORDER BY r.request_date DESC LIMIT $off,$per",$p)->fetchAll();
+admin_start('Request management','requests.php');admin_page_heading('EXCHANGE ACTIVITY','Skill requests','Monitor requests between members and review their current status.');
+?>
+<section class="admin-card"><div class="admin-card-head"><div><h2><?= number_format($total) ?> requests</h2><p>Acceptances and declines made by members are reflected here automatically.</p></div><form method="get"><select name="status" onchange="this.form.submit()"><option value="">All statuses</option><?php foreach(['Pending','Accepted','Declined'] as $s): ?><option <?= $status===$s?'selected':'' ?>><?= $s ?></option><?php endforeach; ?></select></form></div><div class="admin-table-wrap"><table class="admin-table"><thead><tr><th>Request</th><th>Exchange</th><th>Message</th><th>Status</th><th>Received</th><th>Admin action</th></tr></thead><tbody><?php if(!$rows)admin_table_empty(6);foreach($rows as $r): ?><tr><td><b>#<?= (int)$r['request_id'] ?></b><span class="admin-muted">From <?= h($r['sender_name']) ?></span><span class="admin-muted">To <?= h($r['receiver_name']) ?></span></td><td><?= h($r['offered']) ?><span class="admin-muted">for <?= h($r['wanted']) ?></span></td><td><?= h($r['message']) ?></td><td><span class="admin-badge <?= $r['status']==='Accepted'?'good':($r['status']==='Pending'?'warn':'bad') ?>"><?= h($r['status']) ?></span></td><td><?= h(date('M j, Y',strtotime($r['request_date']))) ?></td><td><?php if($r['status']==='Pending'): ?><form method="post"><?= csrf() ?><input type="hidden" name="request_id" value="<?= (int)$r['request_id'] ?>"><button class="btn small ghost" name="decline" onclick="return confirm('Decline this request? The sender will be notified.')">Decline</button></form><?php else: ?><span class="admin-muted">No action</span><?php endif; ?></td></tr><?php endforeach; ?></tbody></table></div><?php admin_pager($pg,$pages,['status'=>$status]); ?><p class="admin-note">Administrators can decline pending requests for moderation. Members remain responsible for accepting exchanges; accepted requests create matches through the application's stored procedure.</p></section>
+<?php admin_end(); ?>
